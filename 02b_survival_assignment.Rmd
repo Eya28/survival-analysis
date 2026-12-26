@@ -1,0 +1,252 @@
+---
+title: "Survival Analysis in R: the `lung` dataset"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+Survival analysis of the `lung` dataset (advanced lung cancer patients), covering Kaplan-Meier curves, the log-rank test and Cox proportional hazards models.
+
+------------------------------------------------------------------------
+
+# Setup
+
+```{r setup, include=FALSE}
+# disable ANSI colours in printed output (they break PDF rendering)
+options(crayon.enabled = FALSE, cli.unicode = FALSE)
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+# Packages
+
+Load the necessary package(s) to analyse survival data
+
+```{r, message=FALSE, warning=FALSE}
+library(survival)
+library(survminer)
+library(tidyverse)
+library(dplyr)
+```
+
+# Structure of data
+
+For this analysis, we use the `lung` dataset, which is shipped with the **survival** package, and contains survival data about advanced lung cancer patients (North Central Cancer Treatment Group / NCCTG study). Each row is one patient.
+
+Main variables (see `?survival::lung` for the full list):
+
+- `time`: survival time in days
+- `status`: censoring status, `1 = censored`, `2 = dead`
+- `age`: age in years
+- `sex`: `1 = Male`, `2 = Female`
+- `meal.cal`: calories consumed at meals
+
+Here is the data structure:
+
+```{r}
+tibble(lung)
+```
+
+For this part, you need to understand how the data is shaped, what it contains, and possibly format it for analysis.
+
+We focus first on age, which is a continuous variable.
+
+-   What are the names of the variables that we will use for a time-to-event analysis?
+
+```{r}
+# For a time-to-event analysis, the variables used are time and event. The event is the status. 
+```
+
+-   What category of variables are they? If necessary, recode them for analysis.
+
+```{r}
+# Time and status are numeric values. Time, in days, is a continous variable. Status is a categorical value (nominal). 
+
+# we don't need to recode them even if we can recode the time in years. 
+```
+
+# Plot
+
+-   Define the null model to obtain the overall survival curve and plot it using ggsurvplot().\
+-   Examine the plot obtained and specify whether data are skewed (and which direction).
+
+```{r}
+(plot1 <- survfit(Surv(time, status)~1, data=lung))
+```
+
+```{r}
+ggsurvplot(plot1, data=lung)
+```
+
+```{r}
+# the data is not skewed. The events are distributed from the beginning to the end. 
+```
+
+# KM model with dichotomized variable
+
+-   Compute an `age_group` variable for age, and add it to `lung` data. Save the object under the name `lung_r`. Choose the threshold and explain on what was based your choice.
+
+```{r}
+(threshold <- surv_cutpoint(data=lung, 
+                         time ="time",
+                         event="status", 
+                         variables="age"))
+```
+
+```{r}
+lung_r <- lung |> 
+    mutate(age_group = ifelse(age < 70 , "low", "high")) |>
+   relocate(age_group, .after = age)
+tibble(lung_r)
+```
+
+```{r}
+# In order to choose the threshold, I used the function surv_cutpoint to split the age values at the best value. 
+```
+
+-   Build a KM model using that group variable and plot it, showing the risk.table. You can also use other options.
+
+```{r}
+(fitbest <- survfit(Surv(age, status)~age_group, data= lung_r))
+```
+
+```{r}
+survdiff(Surv(age, status)~age_group, data=lung_r)
+```
+
+```{r}
+ggsurvplot(fit = fitbest, data=lung_r, pval = T,
+           palette = c("green", "blue"),
+           risk.table = T)
+
+```
+
+-   Test the hypothesis that survival depends on age group and print the result.
+
+-   Interpret it.
+
+```{r}
+# We obtained a very small p value (p = <2e-16). This suggests that there are statistically significant differences in survival between the two group of age. In addition, a higher chi-squared value indicates a larger discrepancy. 
+
+```
+
+-   Do the curves seem consistent with the result of the test?
+
+```{r}
+# The curves are consistent with the result of the test as we can see that the survival probabilities of the groups are not the same. So, the large difference between this 2 curves is consistent with the low p-value. 
+```
+
+
+
+# Cox models
+
+## Simple model with 1 continuous variable
+
+-   build the model
+
+```{r}
+coxfit_lung <- coxph(Surv(time, status) ~ age  , data=lung_r)
+```
+
+-   test the assumption of proportional hazard formally and graphically. Comment the result: can we use this model?
+
+```{r}
+(p <- cox.zph(coxfit_lung)) 
+# p > 0.05  
+```
+
+```{r}
+ggcoxzph(p, ggtheme =  theme_bw(14))
+# we can use this model since the p value is >0.05 and graphically there is a proportionality (no trend). The age's group doesn’t depend on time.  
+```
+
+
+-   print results, interpret the model p-value
+
+```{r}
+summary(coxfit_lung)
+```
+
+```{r, message=FALSE}
+library(gtsummary)
+gtsummary::tbl_regression(coxfit_lung, exp=TRUE)
+```
+
+
+
+-   What can you say about the effect of the age ?
+
+```{r}
+# Knowing that p-value < 0.05, we may conclude that there is an evidence to suggest that the survival curves differ significantly between the groups.So, age has an effect on the survival rate. 
+```
+
+
+
+
+## Multivariate model
+
+Now we add the variable `sex` and `meal.cal` to the model with continuous age
+
+-   build a Cox model using age, sex and meal.cal and check assumptions
+
+```{r}
+(coxfit_lung_r_age_sex_meal.cal <- coxph(Surv(time, status)~ age + sex + meal.cal, data=lung_r))
+```
+```{r}
+(p1 <- cox.zph(coxfit_lung_r_age_sex_meal.cal))
+(ggcoxzph(p1, ggtheme =  theme_bw(14)))
+```
+
+
+-   What does the assumption test tell us?
+```{r}
+# The p-value of meal.cal is below 0.05. So, this variable depends on time which doesn't respect the assumption of the cox model. 
+```
+
+
+
+-   For simplicity, build a new model without this factor
+-   Test the assumptions again and if they are fine, test the model and print the result
+
+```{r}
+coxfit_lung_r_age_sex <- coxph(Surv(time, status)~ age + sex, data=lung_r)
+```
+
+```{r}
+(p2 <- cox.zph(coxfit_lung_r_age_sex))
+```
+```{r, message=FALSE}
+summary(coxfit_lung_r_age_sex)
+gtsummary::tbl_regression(coxfit_lung_r_age_sex, exp=TRUE)
+ggcoxzph(p2, ggtheme =  theme_bw(14))
+
+```
+
+-   Interpret the overall p.value
+
+```{r}
+# The overall p value is not less then 0.05 which indicates a good distribution of observations. In addition, the slope is almost zero so the proportional hazard assumption has not been violated. 
+```
+
+-   Interpret coefficient p-value and effect for age factor.
+
+```{r}
+# The p-value is 0.065 (>0.05), we may conclude that there is no significance between the survival rate and the age (no effect) but since the p-value is not very far from the fixed value (0.05) we can still say that there is a little relation between lung cancer and age.  
+
+#About the HR: A hazard ratio above 1 indicates that age is positively associated with the event (lung cancer) probability, and thus negatively associated with the length of survival which is called a bad prognostic factor. Here also we can say that the HR is not very far from 1 and thus saying that age has no effect on the survival rate. 
+```
+
+-   Look in the dataset information (`?survival::lung`): sex is coded 1 = Male, 2 = Female.
+
+-   Interpret coefficient p-value and effect for sex factor.
+
+```{r}
+lung_r %>% count(sex)
+```
+
+
+```{r}
+# The p-value is 0.002 (< 0.05), we can conclude that there is a significant association between the survival rate and patient's sex. We may assume that male patients (n = 130) are more likely to have lung cancer then female (n = 90) but this depends on the ethnicity and the life style of the subjects.
+
+
+# About the HR: The hazard ratio is below 1 which indicates that sex is negatively associated with the event (lung cancer) probability and it is called a good prognostic factor.
+```
