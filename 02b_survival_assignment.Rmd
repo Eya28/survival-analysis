@@ -1,0 +1,163 @@
+---
+title: "Survival Analysis in R: the `lung` dataset"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+# disable ANSI colours / unicode symbols in printed output (they break PDF rendering)
+options(crayon.enabled = FALSE, cli.unicode = FALSE)
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+Survival analysis of the `lung` dataset shipped with the **survival** package (NCCTG advanced lung cancer study, 228 patients, 165 events). The analysis covers the overall Kaplan-Meier survival curve, survival by age group with a data-driven cut-point, and Cox proportional hazards models with formal checks of the PH assumption.
+
+# Packages
+
+```{r}
+library(survival)
+library(survminer)
+library(tidyverse)
+library(dplyr)
+```
+
+# The data
+
+The `lung` dataset contains survival data about advanced lung cancer patients. Each row is one patient, with the survival time in days (`time`), the censoring status (`status`, 1 = censored, 2 = dead), and clinical variables such as age, sex (1 = Male, 2 = Female) and calories consumed at meals (`meal.cal`). The full variable list is documented in `?survival::lung`.
+
+```{r}
+tibble(lung)
+```
+
+The two variables needed for a time-to-event analysis are `time` (the follow-up duration, continuous, in days) and `status` (the event indicator, nominal). Neither needs recoding, although the time could alternatively be expressed in years.
+
+# Overall survival
+
+I first fit the null model, which estimates the overall survival curve without covariates, and plot it with `ggsurvplot()`.
+
+```{r}
+(plot1 <- survfit(Surv(time, status) ~ 1, data = lung))
+```
+
+```{r}
+ggsurvplot(plot1, data = lung)
+```
+
+The estimated median survival is 310 days (95% CI: 285-363). Looking at the curve, the events are distributed from the beginning to the end of follow-up, so the event times are not markedly skewed in either direction.
+
+# Survival by age group
+
+Age is continuous, so I dichotomize it into an `age_group` variable. To choose the threshold objectively rather than arbitrarily, I use `surv_cutpoint()`, which selects the value of age that maximizes the rank statistic for separating the two groups. The cut-point is 70 years, and I build a recoded dataset `lung_r` containing the new variable.
+
+```{r}
+(threshold <- surv_cutpoint(data = lung,
+                            time = "time",
+                            event = "status",
+                            variables = "age"))
+```
+
+```{r}
+lung_r <- lung |>
+  mutate(age_group = ifelse(age < 70, "low", "high")) |>
+  relocate(age_group, .after = age)
+tibble(lung_r)
+```
+
+I then fit a Kaplan-Meier model stratified by age group, plot it with the risk table, and test the hypothesis that survival depends on age group with the log-rank test.
+
+```{r}
+(fitbest <- survfit(Surv(age, status) ~ age_group, data = lung_r))
+```
+
+```{r}
+survdiff(Surv(age, status) ~ age_group, data = lung_r)
+```
+
+```{r}
+ggsurvplot(fit = fitbest, data = lung_r, pval = TRUE,
+           palette = c("green", "blue"),
+           risk.table = TRUE)
+```
+
+The log-rank test gives a very small p value (p < 2e-16) and a large chi-squared statistic (113 on 1 df), indicating a statistically significant difference in survival between the two age groups. The plotted curves are consistent with this: the high-age group has clearly lower survival probability than the low-age group at all follow-up times.
+
+# Cox models
+
+## Univariate model with continuous age
+
+I model the hazard as a function of continuous age.
+
+```{r}
+coxfit_lung <- coxph(Surv(time, status) ~ age, data = lung_r)
+```
+
+Before interpreting it, I check the proportional hazards (PH) assumption formally with `cox.zph()` and graphically with `ggcoxzph()`.
+
+```{r}
+(p <- cox.zph(coxfit_lung))
+```
+
+```{r}
+ggcoxzph(p, ggtheme = theme_bw(14))
+```
+
+The test is non-significant (p = 0.56 > 0.05) and the Schoenfeld residual plot shows no trend over time, so the hazard ratio for age does not depend on time and the model can be used.
+
+```{r}
+summary(coxfit_lung)
+```
+
+```{r}
+gtsummary::tbl_regression(coxfit_lung, exp = TRUE)
+```
+
+Age has a significant effect on survival (HR = 1.02 per year, 95% CI 1.00-1.04, p = 0.042): each additional year of age multiplies the hazard of death by about 1.02, so older age is a bad prognostic factor.
+
+## Multivariate model
+
+I now add `sex` and `meal.cal` to the model with continuous age and check the assumptions again.
+
+```{r}
+(coxfit_lung_r_age_sex_meal.cal <- coxph(Surv(time, status) ~ age + sex + meal.cal, data = lung_r))
+```
+
+```{r}
+(p1 <- cox.zph(coxfit_lung_r_age_sex_meal.cal))
+ggcoxzph(p1, ggtheme = theme_bw(14))
+```
+
+The assumption test flags `meal.cal` (p = 0.031 < 0.05): its effect depends on time, which violates the PH assumption. For simplicity, I drop this variable and refit the model.
+
+```{r}
+coxfit_lung_r_age_sex <- coxph(Surv(time, status) ~ age + sex, data = lung_r)
+```
+
+```{r}
+(p2 <- cox.zph(coxfit_lung_r_age_sex))
+```
+
+```{r}
+summary(coxfit_lung_r_age_sex)
+gtsummary::tbl_regression(coxfit_lung_r_age_sex, exp = TRUE)
+ggcoxzph(p2, ggtheme = theme_bw(14))
+```
+
+The global PH test is now non-significant (p = 0.25) and the Schoenfeld residual slopes are essentially flat, so the proportional hazards assumption holds and the model can be interpreted.
+
+**Age.** The coefficient p-value is 0.065, just above 0.05, so age is not statistically significant after adjusting for sex. Its hazard ratio is nevertheless close to that of the univariate model (HR = 1.02, 95% CI 1.00-1.04), and since the confidence interval only barely includes 1, age likely retains a small adverse effect that this sample size is underpowered to confirm.
+
+**Sex.** Sex is coded 1 = Male, 2 = Female in the dataset (`?survival::lung`); the counts are 138 men and 90 women.
+
+```{r}
+lung_r %>% count(sex)
+```
+
+The effect of sex is significant (p = 0.002). The hazard ratio is 0.60 (95% CI 0.43-0.83): being female multiplies the hazard of death by 0.60, i.e. female sex is a good prognostic factor, with a lower risk of death at any time than male patients of the same age. This association is adjusted for age, but it may still reflect differences in lifestyle or exposure rather than a direct biological effect.
+
+# Summary
+
+- Median survival in the cohort is 310 days.
+- Survival differs strongly between patients below and above the `surv_cutpoint`-derived age threshold of 70 years (log-rank p < 2e-16).
+- In a Cox model satisfying the PH assumption, female sex is associated with a 40% lower hazard of death (HR = 0.60, p = 0.002), while the effect of age is borderline after adjustment (HR = 1.02, p = 0.065).
+- `meal.cal` was excluded from the final model because its effect varied over time, violating the proportional hazards assumption.
