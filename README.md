@@ -1,4 +1,4 @@
-# Survival Analysis in R: the `lung` dataset
+# Survival Analysis (`lung` dataset)
 
 Kaplan-Meier survival analysis and Cox proportional hazards modelling of the
 [`lung`](https://www.rdocumentation.org/packages/survival/topics/lung) dataset
@@ -7,15 +7,15 @@ shipped with the R **survival** package (NCCTG advanced lung cancer study,
 
 ## What this project does
 
-1. **Data exploration** — structure of the dataset, identification of the
+1. **Data exploration**: structure of the dataset, identification of the
    time-to-event variables (`time` in days, `status` with 1 = censored /
    2 = dead).
-2. **Overall survival** — null Kaplan-Meier model and survival curve
+2. **Overall survival**: null Kaplan-Meier model and survival curve
    (`survfit` + `ggsurvplot`).
 3. **Dichotomized age** — optimal age cut-point found with `surv_cutpoint`
    (70 years), age-group Kaplan-Meier curves with risk table, and log-rank
    test (`survdiff`).
-4. **Cox proportional hazards models** —
+4. **Cox proportional hazards models**: 
    - univariate model with continuous age,
    - multivariate model with age, sex and caloric intake (`meal.cal`),
    - formal and graphical checks of the proportional hazards assumption
@@ -40,7 +40,6 @@ shipped with the R **survival** package (NCCTG advanced lung cancer study,
 
 ```
 ├── 02b_survival_assignment.Rmd   # full analysis source (R Markdown)
-├── 02b_survival_assignment.pdf   # rendered report
 ├── README.md
 └── .gitignore
 ```
